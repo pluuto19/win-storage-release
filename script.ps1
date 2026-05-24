@@ -3,12 +3,31 @@
 # Run as Administrator
 
 $ErrorActionPreference = "SilentlyContinue"
+$SkippedFiles = [System.Collections.Generic.List[string]]::new()
 
 function Remove-Safely {
     param([string]$Path, [string]$Label)
     if (Test-Path $Path) {
         Write-Host "Deleting: $Label" -ForegroundColor Yellow
-        Remove-Item $Path -Recurse -Force
+
+        # Attempt deletion and capture errors to find skipped files
+        $items = Get-ChildItem -Path $Path -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($item in $items) {
+            try {
+                Remove-Item $item.FullName -Recurse -Force -ErrorAction Stop
+            } catch {
+                $SkippedFiles.Add($item.FullName)
+            }
+        }
+        # Also try to remove the root if it's a direct file/folder (non-wildcard)
+        if ($Path -notmatch '\*') {
+            try {
+                Remove-Item $Path -Recurse -Force -ErrorAction Stop
+            } catch {
+                $SkippedFiles.Add($Path)
+            }
+        }
+
         if (-not (Test-Path $Path)) {
             Write-Host "  Done." -ForegroundColor Green
         } else {
@@ -66,4 +85,13 @@ Write-Host "  Done." -ForegroundColor Green
 
 # --- Summary ---
 Write-Host "`n=== Cleanup Complete ===" -ForegroundColor Cyan
-Write-Host "Note: Some locked temp files may require a reboot to fully clear.`n"
+
+if ($SkippedFiles.Count -gt 0) {
+    Write-Host "`nSkipped $($SkippedFiles.Count) locked file(s):" -ForegroundColor DarkYellow
+    foreach ($f in $SkippedFiles) {
+        Write-Host "  SKIPPED: $f" -ForegroundColor Red
+    }
+    Write-Host "`nThese files are held by a running process. Reboot and re-run to clear them.`n" -ForegroundColor DarkYellow
+} else {
+    Write-Host "No files were skipped. Full cleanup successful.`n" -ForegroundColor Green
+}
